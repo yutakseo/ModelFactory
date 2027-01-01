@@ -1,10 +1,16 @@
 name: modelfactory
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
   huggingface:
     build:
       context: .
-      dockerfile: huggingface/Dockerfile
+      dockerfile: docker/huggingface/Dockerfile
     image: mf-huggingface:1.0
     container_name: huggingface
     working_dir: /workspace
@@ -34,16 +40,17 @@ services:
       HF_TOKEN: ${HF_TOKEN:-}
       CODEX_HOME: /root/.codex
     volumes:
-      - ./huggingface/workspace:/workspace
-      - ./huggingface/model_repository:/workspace/model_repository
-      - ./huggingface/cache:/root/.codex
+      - ./workspace:/workspace
+      - ./deployment:/workspace/deployment
+      - ./cache/codex:/root/.codex
       - /mnt/datasets:/workspace/datasets
+    logging: *logging
     command: ["sleep", "infinity"]
 
   triton:
     build:
       context: .
-      dockerfile: triton/Dockerfile
+      dockerfile: docker/triton/Dockerfile
     image: mf-triton-server:1.0
     container_name: triton
     ipc: host
@@ -53,15 +60,43 @@ services:
       memlock: -1
     environment:
       HF_HOME: /root/.cache/huggingface
+      TLLM_LLMAPI_BUILD_CACHE_ROOT: /root/.cache/tensorrt_llm
       HF_TOKEN: ${HF_TOKEN:-}
     ports:
       - "18000:8000"
       - "18001:8001"
       - "18002:8002"
     volumes:
-      - ./huggingface/workspace/.cache/huggingface:/root/.cache/huggingface
-      - ./huggingface/model_repository:/models
+      - ./deployment/vision:/models:ro
+      - ./cache/triton:/root/.cache
+    logging: *logging
     command:
       - /bin/bash
       - -c
       - exec tritonserver --model-repository=/models
+
+  vllm:
+    build:
+      context: .
+      dockerfile: docker/vllm/Dockerfile
+    image: mf-vllm:1.0
+    container_name: vllm
+    profiles: ["llm"]
+    ipc: host
+    gpus: all
+    environment:
+      VLLM_API_KEY: ${VLLM_API_KEY:-}
+    ports:
+      - "18003:8000"
+    volumes:
+      - ./deployment/llm:/models:ro
+      - ./cache/vllm:/root/.cache
+    logging: *logging
+    command: ["--config", "/models/${LLM_MODEL:-gemma-4-31b}/config.yaml"]
+
+networks:
+  default:
+    name: modelfactory
+    ipam:
+      config:
+        - subnet: 10.210.0.0/24

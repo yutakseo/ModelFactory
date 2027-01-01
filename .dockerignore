@@ -1,4 +1,7 @@
 .git
-huggingface/cache
-huggingface/model_repository
-huggingface/workspace
+.env
+.env.*
+cache
+deployment
+workspace
+huggingface
