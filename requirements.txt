@@ -9,6 +9,8 @@ datasets
 accelerate
 evaluate
 huggingface-hub
+# typer 0.26+ breaks the hf command of the hub version that click<8.4 allows
+typer>=0.25,<0.26
 safetensors
 sentencepiece
 protobuf

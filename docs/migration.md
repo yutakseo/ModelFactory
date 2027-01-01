@@ -121,15 +121,17 @@ curl http://localhost:18001/v2/health/ready
 ## 5. 언어모델 받아서 켜기
 
 Gemma 4 31B 4비트 모델을 받습니다. 23GB이고 로그인은 필요 없습니다.
+`hf` 명령은 이전 이미지에서 오류가 나므로 4단계에서 새로 빌드한 뒤 실행합니다.
 
 ```bash
 df -h .
 docker exec huggingface hf download google/gemma-4-31B-it-qat-w4a16-ct \
+  --revision 52f3f65bc7a02d555763bc923bd1d9094898219d \
   --local-dir /workspace/deployment/llm/gemma-4-31b/1
 ```
 
 `.env.example`을 `.env`로 복사해 `LLM_MODEL=gemma-4-31b`와 `VLLM_API_KEY`를 정한 뒤
-켭니다. GPU 메모리가 약 34GB 비어 있어야 합니다.
+켭니다. GPU 메모리가 약 36GB 비어 있어야 합니다.
 
 ```bash
 nvidia-smi

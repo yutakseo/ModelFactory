@@ -204,12 +204,14 @@ Hugging Face 캐시의 `snapshots` 폴더에는 실제 파일이 아니라 심�
 | `tool-call-parser`, `chat-template` | 에이전트의 도구 호출 형식. 모델마다 다름 |
 
 예시 설정은 48GB GPU에서 다른 작업이 9.5GB를 쓰는 상태로 시험한 값입니다. 이미지와
-영상 입력을 꺼서 컨텍스트를 64K까지 쓰고, GPU 메모리는 약 34GB를 차지합니다.
+영상 입력을 꺼서 컨텍스트를 64K까지 쓰고, GPU 메모리의 73%(약 35GB)를 차지합니다.
+다른 작업이 더 많이 쓰고 있으면 시작하지 못합니다.
 
 - 시작할 때 GPU 메모리가 부족하다고 나오면 `gpu-memory-utilization`을 낮추거나 다른
   작업을 끕니다.
 - 이미지를 입력하려면 `limit-mm-per-prompt`의 `image`를 `1` 이상으로 바꾸고
-  `max-model-len`을 `32768` 정도로 낮춰서 시작합니다.
+  `max-model-len`을 `32768`로 낮춥니다. 이 길이는 이미지 입력을 켠 채
+  `gpu-memory-utilization` `0.70`에서 동작했습니다.
 
 ### 3. 실행과 호출
 
