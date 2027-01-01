@@ -63,9 +63,9 @@ services:
       TLLM_LLMAPI_BUILD_CACHE_ROOT: /root/.cache/tensorrt_llm
       HF_TOKEN: ${HF_TOKEN:-}
     ports:
-      - "127.0.0.1:18001:8000"
-      - "127.0.0.1:18002:8001"
-      - "127.0.0.1:18003:8002"
+      - "127.0.0.1:18000:8000"
+      - "127.0.0.1:18001:8001"
+      - "127.0.0.1:18002:8002"
     volumes:
       - ./deployment/vision:/models:ro
       - ./cache/triton:/root/.cache
@@ -87,29 +87,12 @@ services:
     environment:
       VLLM_API_KEY: ${VLLM_API_KEY:-}
     ports:
-      - "127.0.0.1:18004:8000"
+      - "127.0.0.1:18003:8000"
     volumes:
       - ./deployment/llm:/models:ro
       - ./cache/vllm:/root/.cache
     logging: *logging
     command: ["--config", "/models/${LLM_MODEL:-gemma-4-31b}/config.yaml"]
-
-  gateway:
-    build:
-      context: .
-      dockerfile: docker/gateway/Dockerfile
-    image: mf-gateway:1.0
-    container_name: gateway
-    profiles: ["public"]
-    environment:
-      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:-}
-      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-}
-      VLLM_API_KEY: ${VLLM_API_KEY:-}
-    ports:
-      - "18000:443"
-    volumes:
-      - ./cache/gateway:/data
-    logging: *logging
 
 networks:
   default:

@@ -37,7 +37,6 @@ workspace/             deployment/                서빙
 | `huggingface` | 모델 개발, 학습, 변환 | `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel` | 기본 |
 | `triton` | 비전 모델 서빙 | `nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3` | 기본 |
 | `vllm` | 언어모델 서빙 (OpenAI 호환 API) | `vllm/vllm-openai:v0.32.0-cu129` | `--profile llm` |
-| `gateway` | 인터넷에서 호출할 때의 입구 | `caddy:2.11` | `--profile public` |
 
 vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. 여러 요청을 묶어서
 처리하고 반복되는 지시문의 계산을 재사용하므로 에이전트에 적합합니다.
@@ -52,8 +51,7 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 ├── docker/
 │   ├── huggingface/Dockerfile
 │   ├── triton/Dockerfile
-│   ├── vllm/Dockerfile
-│   └── gateway/                   # Dockerfile, Caddyfile
+│   └── vllm/Dockerfile
 ├── docs/migration.md              # 이전 구조에서 옮기는 방법
 ├── workspace/                     # 모델 제작, 실험 (Git 제외)
 ├── deployment/                    # 서빙할 모델
@@ -66,23 +64,21 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 └── cache/                         # 실행 중 생기는 파일 (Git 제외)
     ├── codex/                     # Codex 데이터와 로그인 정보, 삭제 금지
     ├── triton/                    # 지워도 다시 생성
-    ├── vllm/                      # 지워도 다시 생성
-    └── gateway/                   # HTTPS 인증서
+    └── vllm/                      # 지워도 다시 생성
 ```
 
 ## 볼륨
 
-| 호스트 경로 | `huggingface` | `triton` | `vllm` | `gateway` |
-|---|---|---|---|---|
-| `./workspace` | `/workspace` | - | - | - |
-| `./deployment` | `/workspace/deployment` | - | - | - |
-| `./deployment/vision` | - | `/models` (읽기 전용) | - | - |
-| `./deployment/llm` | - | - | `/models` (읽기 전용) | - |
-| `./cache/codex` | `/root/.codex` | - | - | - |
-| `./cache/triton` | - | `/root/.cache` | - | - |
-| `./cache/vllm` | - | - | `/root/.cache` | - |
-| `./cache/gateway` | - | - | - | `/data` |
-| `/mnt/datasets` | `/workspace/datasets` | - | - | - |
+| 호스트 경로 | `huggingface` | `triton` | `vllm` |
+|---|---|---|---|
+| `./workspace` | `/workspace` | - | - |
+| `./deployment` | `/workspace/deployment` | - | - |
+| `./deployment/vision` | - | `/models` (읽기 전용) | - |
+| `./deployment/llm` | - | - | `/models` (읽기 전용) |
+| `./cache/codex` | `/root/.codex` | - | - |
+| `./cache/triton` | - | `/root/.cache` | - |
+| `./cache/vllm` | - | - | `/root/.cache` |
+| `/mnt/datasets` | `/workspace/datasets` | - | - |
 
 ## 네트워크와 포트
 
@@ -91,16 +87,15 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 
 | 호스트 포트 | 컨테이너 | 용도 | 접속 범위 |
 |---:|---|---|---|
-| `18000` | `gateway:443` | 외부 호출 (HTTPS) | 외부, 켰을 때만 |
-| `18001` | `triton:8000` | HTTP API | 서버 안 |
-| `18002` | `triton:8001` | gRPC API | 서버 안 |
-| `18003` | `triton:8002` | Prometheus Metrics | 서버 안 |
-| `18004` | `vllm:8000` | 언어모델 API | 서버 안 |
+| `18000` | `triton:8000` | HTTP API | 서버 안 |
+| `18001` | `triton:8001` | gRPC API | 서버 안 |
+| `18002` | `triton:8002` | Prometheus Metrics | 서버 안 |
+| `18003` | `vllm:8000` | 언어모델 API | 서버 안 |
 
 다른 PC에서는 SSH 터널로 접속합니다.
 
 ```bash
-ssh -L 18001:localhost:18001 -L 18004:localhost:18004 <서버>
+ssh -L 18000:localhost:18000 -L 18003:localhost:18003 <서버>
 ```
 
 네트워크 대역 `10.210.0.0/24`가 사용 중인 네트워크와 겹치면
@@ -120,14 +115,13 @@ docker compose up -d --build
 | `HF_TOKEN` | 비공개 또는 gated 모델을 받을 때 |
 | `LLM_MODEL` | 서빙할 `deployment/llm` 아래의 폴더 이름 |
 | `VLLM_API_KEY` | vLLM을 호출할 때 필요한 키. 비우면 인증 없이 열림 |
-| `GATEWAY_DOMAIN`, `GATEWAY_API_KEY` | `gateway`를 켤 때만 |
 
 동작을 확인합니다.
 
 ```bash
 docker exec huggingface python -c \
   "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
-curl http://localhost:18001/v2/health/ready
+curl http://localhost:18000/v2/health/ready
 ```
 
 컨테이너에 접속하거나 로그를 볼 때는 다음을 씁니다. 로그는 컨테이너마다 최대
@@ -141,7 +135,7 @@ docker compose logs -f triton
 서비스를 종료해도 호스트의 모델과 캐시는 그대로 남습니다.
 
 ```bash
-docker compose --profile llm --profile public down
+docker compose --profile llm down
 ```
 
 ## 비전 모델 배포 (Triton)
@@ -160,7 +154,7 @@ Triton은 시작할 때 모델을 읽으므로, 새 모델이나 버전을 넣�
 
 ```bash
 docker compose restart triton
-curl http://localhost:18001/v2/health/ready
+curl http://localhost:18000/v2/health/ready
 ```
 
 ## 언어모델 배포 (vLLM)
@@ -223,7 +217,7 @@ docker compose logs -f vllm
 ```
 
 ```bash
-curl http://localhost:18004/v1/chat/completions \
+curl http://localhost:18003/v1/chat/completions \
   -H "Authorization: Bearer <VLLM_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{"model": "gemma-4-31b", "messages": [{"role": "user", "content": "안녕"}]}'
@@ -247,29 +241,16 @@ docker compose --profile llm restart vllm
 이미지에 든 `torchcodec`은 CUDA 13용이라 그대로 두면 서버가 시작하자마자 꺼집니다.
 그래서 `docker/vllm/Dockerfile`에서 지웁니다. 버전도 이 파일에서 바꿉니다.
 
-## 인터넷에서 호출하기 (선택)
+## 다른 컴퓨터에서 호출하기
 
-`triton`과 `vllm`을 직접 열지 않고 `gateway`만 엽니다. `gateway`는 API 키를
-확인하고 아래 추론 주소만 통과시킵니다.
+`triton`과 `vllm`은 서버 안에서만 접속됩니다. 나중에 다른 컴퓨터에 게이트웨이를 두고
+외부 요청을 받으려면, 그 컴퓨터가 들어올 길을 따로 만들어야 합니다.
 
-- `/v2/models/<모델>/infer`, `/v2/models/<모델>/versions/<버전>/infer`
-- `/v1/chat/completions`, `/v1/models`
+- SSH 터널이나 VPN으로 두 컴퓨터를 연결합니다.
+- 또는 포트를 내부망에 열고, 방화벽에서 그 컴퓨터만 허용합니다.
 
-요청은 IP마다 분당 60회, 크기는 20MB로 제한합니다. `docker/gateway/Caddyfile`에서
-바꿀 수 있습니다.
-
-1. 도메인이 서버의 외부 IP를 가리키게 합니다.
-2. 공유기나 방화벽에서 외부 `443`을 서버의 `18000`으로 연결합니다. 외부 포트가
-   `443`이 아니면 HTTPS 인증서를 자동으로 발급받지 못합니다.
-3. `.env`에 `GATEWAY_DOMAIN`과 긴 무작위 `GATEWAY_API_KEY`를 넣습니다.
-4. `docker compose --profile public up -d --build gateway`로 켭니다.
-
-```bash
-curl https://<도메인>/v2/models/<모델>/infer \
-  -H "Authorization: Bearer <GATEWAY_API_KEY>" \
-  -H "Content-Type: application/json" \
-  -d @request.json
-```
+Triton에는 API 키 확인 기능이 없으므로 포트를 인터넷에 직접 열지 마세요. 키 확인과
+HTTPS는 게이트웨이에서 처리합니다.
 
 ## 의존성 변경
 

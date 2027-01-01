@@ -19,16 +19,11 @@
 
 Triton에는 더 이상 `workspace/.cache/huggingface`가 연결되지 않습니다.
 
-## 바뀌는 포트
+## 포트
 
-| 용도 | 이전 | 이후 |
-|---|---:|---:|
-| Triton HTTP | `18000` | `18001` |
-| Triton gRPC | `18001` | `18002` |
-| Triton Metrics | `18002` | `18003` |
-
-이전 번호를 그대로 쓰는 코드는 오류 없이 다른 서비스로 연결될 수 있으므로 모두
-고쳐야 합니다. Triton 포트는 이제 서버 안(`127.0.0.1`)에서만 열립니다.
+Triton의 포트 번호는 `18000`(HTTP), `18001`(gRPC), `18002`(Metrics) 그대로입니다.
+다만 이제 서버 안(`127.0.0.1`)에서만 열리므로, 다른 컴퓨터에서 부르던 코드는 SSH
+터널을 써야 합니다. vLLM은 `18003`을 새로 씁니다.
 
 ## 1. 옮기기 전에 확인
 
@@ -38,8 +33,8 @@ Triton에는 더 이상 `workspace/.cache/huggingface`가 연결되지 않습니
 # 커밋하지 않은 수정이 있는지
 git status
 
-# 옛 경로나 포트를 쓰는 코드
-grep -rnE "model_repository|1800[0-2]" huggingface/workspace \
+# 옛 경로를 쓰는 코드
+grep -rnE "model_repository" huggingface/workspace \
   --include="*.py" --include="*.ipynb" --include="*.sh" \
   --include="*.yaml" --include="*.yml" --include="*.pbtxt" \
   --exclude-dir=.venv --exclude-dir=.cache
@@ -49,8 +44,8 @@ grep -rnE "\.cache/huggingface|from_pretrained|HF_HOME" \
   huggingface/model_repository \
   --include="*.py" --include="*.pbtxt" --include="*.json" --include="*.yaml"
 
-# 새로 쓰는 포트가 비어 있는지 (출력이 없어야 함)
-ss -ltnH | grep -E ":1800[34]\b"
+# 새로 쓰는 vLLM 포트가 비어 있는지 (출력이 없어야 함)
+ss -ltnH | grep -E ":18003\b"
 ```
 
 - Triton 모델이 Hugging Face 캐시를 쓰고 있으면, 모델 파일을 먼저
@@ -112,7 +107,7 @@ GGUF(`*.gguf`) 파일은 이 구성의 vLLM에서 쓸 수 없으므로 옮기지
 docker compose up -d --build
 
 docker exec huggingface ls /workspace
-curl http://localhost:18001/v2/health/ready
+curl http://localhost:18000/v2/health/ready
 ```
 
 작업 파일과 모델이 모두 보이는지 확인한 뒤에만 남은 `huggingface/` 폴더를
@@ -138,7 +133,7 @@ nvidia-smi
 docker compose --profile llm up -d --build vllm
 docker compose logs -f vllm
 
-curl http://localhost:18004/v1/models -H "Authorization: Bearer <VLLM_API_KEY>"
+curl http://localhost:18003/v1/models -H "Authorization: Bearer <VLLM_API_KEY>"
 ```
 
 ## 되돌리기
