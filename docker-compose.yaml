@@ -63,7 +63,7 @@ services:
       TLLM_LLMAPI_BUILD_CACHE_ROOT: /root/.cache/tensorrt_llm
       HF_TOKEN: ${HF_TOKEN:-}
     ports:
-      - "127.0.0.1:18000:8000"
+      - "18000:8000"
       - "127.0.0.1:18001:8001"
       - "127.0.0.1:18002:8002"
     volumes:
@@ -87,7 +87,7 @@ services:
     environment:
       VLLM_API_KEY: ${VLLM_API_KEY:-}
     ports:
-      - "127.0.0.1:18003:8000"
+      - "18003:8000"
     volumes:
       - ./deployment/llm:/models:ro
       - ./cache/vllm:/root/.cache

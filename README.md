@@ -51,7 +51,7 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 ├── docker/
 │   ├── huggingface/Dockerfile
 │   ├── triton/Dockerfile
-│   └── vllm/Dockerfile
+│   └── vllm/                      # Dockerfile, 키 검사와 주소 제한
 ├── docs/migration.md              # 이전 구조에서 옮기는 방법
 ├── workspace/                     # 모델 제작, 실험 (Git 제외)
 ├── deployment/                    # 서빙할 모델
@@ -87,15 +87,15 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 
 | 호스트 포트 | 컨테이너 | 용도 | 접속 범위 |
 |---:|---|---|---|
-| `18000` | `triton:8000` | HTTP API | 서버 안 |
+| `18000` | `triton:8000` | HTTP API | 외부 기기 |
 | `18001` | `triton:8001` | gRPC API | 서버 안 |
 | `18002` | `triton:8002` | Prometheus Metrics | 서버 안 |
-| `18003` | `vllm:8000` | 언어모델 API | 서버 안 |
+| `18003` | `vllm:8000` | 언어모델 API (API 키 필요) | 외부 기기 |
 
-다른 PC에서는 SSH 터널로 접속합니다.
+gRPC와 Metrics는 서버 안에서만 접속됩니다. 다른 PC에서 쓰려면 SSH 터널을 만듭니다.
 
 ```bash
-ssh -L 18000:localhost:18000 -L 18003:localhost:18003 <서버>
+ssh -L 18001:localhost:18001 -L 18002:localhost:18002 <서버>
 ```
 
 네트워크 대역 `10.210.0.0/24`가 사용 중인 네트워크와 겹치면
@@ -114,7 +114,7 @@ docker compose up -d --build
 |---|---|
 | `HF_TOKEN` | 비공개 또는 gated 모델을 받을 때 |
 | `LLM_MODEL` | 서빙할 `deployment/llm` 아래의 폴더 이름 |
-| `VLLM_API_KEY` | vLLM을 호출할 때 필요한 키. 비우면 인증 없이 열림 |
+| `VLLM_API_KEY` | vLLM을 호출할 때 필요한 키. 비어 있으면 vLLM이 시작하지 않음 |
 
 동작을 확인합니다.
 
@@ -241,16 +241,30 @@ docker compose --profile llm restart vllm
 이미지에 든 `torchcodec`은 CUDA 13용이라 그대로 두면 서버가 시작하자마자 꺼집니다.
 그래서 `docker/vllm/Dockerfile`에서 지웁니다. 버전도 이 파일에서 바꿉니다.
 
-## 다른 컴퓨터에서 호출하기
+## 다른 기기에서 호출하기
 
-`triton`과 `vllm`은 서버 안에서만 접속됩니다. 나중에 다른 컴퓨터에 게이트웨이를 두고
-외부 요청을 받으려면, 그 컴퓨터가 들어올 길을 따로 만들어야 합니다.
+노트북이나 센서는 `http://<서버 주소>:18000`의 Triton으로 이미지를 보내고, 언어모델은
+`http://<서버 주소>:18003/v1`로 부릅니다.
 
-- SSH 터널이나 VPN으로 두 컴퓨터를 연결합니다.
-- 또는 포트를 내부망에 열고, 방화벽에서 그 컴퓨터만 허용합니다.
+- **Triton은 기본 상태에서 누가 호출하는지 확인하지 않습니다.** 포트에 닿는 기기는
+  모두 쓸 수 있습니다.
+- **vLLM은 API 키를 확인합니다.** vLLM 자체는 일부 주소에서 키를 확인하지 않으므로,
+  이 이미지는 `/v1/`과 `/health` 외의 주소를 막습니다.
+- **두 포트 모두 암호화되지 않은 HTTP입니다.** 같은 네트워크에서 키와 이미지를 엿볼
+  수 있습니다.
+- **인터넷에서 접속하려면 공유기 포트를 열기 전에** Tailscale 같은 VPN이나 HTTPS와 키
+  확인을 맡을 게이트웨이를 먼저 정합니다.
 
-Triton에는 API 키 확인 기능이 없으므로 포트를 인터넷에 직접 열지 마세요. 키 확인과
-HTTPS는 게이트웨이에서 처리합니다.
+Docker가 연 포트에는 `ufw` 같은 방화벽의 규칙이 적용되지 않을 수 있습니다. 특정 주소만
+허용하려면 서버에서 `DOCKER-USER` 체인에 규칙을 넣습니다. 재부팅하면 사라지므로 계속
+쓰려면 따로 저장해야 합니다.
+
+```bash
+sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport 18000 \
+  --ctdir ORIGINAL ! -s <허용할 주소 또는 대역> -j DROP
+```
+
+서버 안에서만 쓰려면 `docker-compose.yaml`의 포트 앞에 `127.0.0.1:`을 붙입니다.
 
 ## 의존성 변경
 
