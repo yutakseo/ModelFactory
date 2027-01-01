@@ -1,0 +1,125 @@
+# 기존 설치를 새 구조로 옮기기
+
+`huggingface/workspace`, `huggingface/model_repository`, `huggingface/cache`를 쓰던
+설치에만 필요한 안내입니다. 처음 설치한다면 [README](../README.md)만 보면 됩니다.
+
+> [!WARNING]
+> 아래 이동이 끝나기 전에는 새 `docker-compose.yaml`로 `docker compose up`을
+> 실행하지 마세요. 새 경로에 폴더가 없으면 Docker가 빈 폴더를 만들고, 컨테이너에는
+> 작업 파일과 모델이 없는 상태로 보입니다.
+
+## 바뀌는 경로
+
+| 이전 | 이후 | 컨테이너 안 경로 |
+|---|---|---|
+| `huggingface/workspace` | `workspace` | `/workspace` (그대로) |
+| `huggingface/cache` | `cache/codex` | `/root/.codex` (그대로) |
+| `huggingface/model_repository/<비전 모델>` | `deployment/vision/<모델>` | `huggingface`: `/workspace/model_repository` → `/workspace/deployment/vision`<br>`triton`: `/models` (그대로) |
+| `huggingface/model_repository/<언어모델>` | `deployment/llm/<모델>/<버전>` | `vllm`: `/models` |
+
+Triton에는 더 이상 `workspace/.cache/huggingface`가 연결되지 않습니다.
+
+## 바뀌는 포트
+
+| 용도 | 이전 | 이후 |
+|---|---:|---:|
+| Triton HTTP | `18000` | `18001` |
+| Triton gRPC | `18001` | `18002` |
+| Triton Metrics | `18002` | `18003` |
+
+이전 번호를 그대로 쓰는 코드는 오류 없이 다른 서비스로 연결될 수 있으므로 모두
+고쳐야 합니다. Triton 포트는 이제 서버 안(`127.0.0.1`)에서만 열립니다.
+
+## 1. 옮기기 전에 확인
+
+새 버전을 받기 전에, 기존 저장소 폴더에서 실행합니다.
+
+```bash
+# 커밋하지 않은 수정이 있는지
+git status
+
+# 옛 경로나 포트를 쓰는 코드
+grep -rnE "model_repository|1800[0-2]" huggingface/workspace \
+  --include="*.py" --include="*.ipynb" --include="*.sh" \
+  --include="*.yaml" --include="*.yml" --include="*.pbtxt" \
+  --exclude-dir=.venv --exclude-dir=.cache
+
+# Triton 모델이 Hugging Face 캐시나 모델 이름으로 가중치를 불러오는지
+grep -rnE "\.cache/huggingface|from_pretrained|HF_HOME" \
+  huggingface/model_repository \
+  --include="*.py" --include="*.pbtxt" --include="*.json" --include="*.yaml"
+
+# 새로 쓰는 포트가 비어 있는지 (출력이 없어야 함)
+ss -ltnH | grep -E ":1800[34]\b"
+```
+
+- Triton 모델이 Hugging Face 캐시를 쓰고 있으면, 모델 파일을 먼저
+  `deployment`로 내보내고 그 경로를 읽도록 고칩니다.
+- `docker-compose.yaml`의 `10.210.0.0/24`가 사용 중인 네트워크와 겹치면 다른
+  대역으로 바꿉니다.
+
+## 2. 컨테이너에 직접 설치한 프로그램 정리
+
+`huggingface` 컨테이너는 새로 만들어집니다. 이미지나 마운트 폴더에 없는 파일은
+사라지고, 안에서 실행 중인 작업과 세션도 끝납니다.
+
+```bash
+docker diff huggingface | grep -vE "^. /(proc|sys|tmp|run|workspace)"
+docker exec huggingface python -m pip freeze > ~/huggingface-pip.txt
+```
+
+계속 쓸 패키지는 `requirements.txt`나 `docker/huggingface/Dockerfile`에 넣고,
+필요한 설정 파일은 `workspace`에 복사해 둡니다.
+
+## 3. 내리고 옮기기
+
+컨테이너를 켜 둔 채 폴더를 옮기지 마세요. 컨테이너를 내리는 명령은 기존
+`docker-compose.yaml`이 있는 상태에서 실행합니다.
+
+```bash
+docker compose down
+
+git pull
+
+mkdir -p cache
+mv huggingface/workspace workspace
+mv huggingface/cache cache/codex
+```
+
+같은 디스크 안의 이동이라 모델 크기와 관계없이 금방 끝납니다. 컨테이너가 만든
+폴더는 root 소유일 수 있어 `sudo`가 필요할 수 있습니다.
+
+`workspace`나 `cache/codex`가 이미 있으면 `mv`가 그 안으로 폴더를 넣습니다. 먼저
+비어 있는지 확인하고 지운 뒤 옮깁니다.
+
+모델은 종류에 맞게 하나씩 옮깁니다.
+
+```bash
+# 비전 모델: config.pbtxt와 버전 폴더를 통째로
+mv huggingface/model_repository/<모델> deployment/vision/<모델>
+
+# 언어모델: Hugging Face 형식(config.json, *.safetensors)의 폴더를 버전 폴더로
+mkdir -p deployment/llm/<모델>
+mv <모델 파일이 있는 폴더> deployment/llm/<모델>/1
+```
+
+언어모델이 Hugging Face 형식이 아니면 vLLM으로 바로 서빙할 수 없습니다. 이 경우
+원본을 보관해 두고 모델을 다시 내보냅니다.
+
+## 4. 다시 켜고 확인
+
+```bash
+docker compose up -d --build
+
+docker exec huggingface ls /workspace
+curl http://localhost:18001/v2/health/ready
+```
+
+작업 파일과 모델이 모두 보이는지 확인한 뒤에만 남은 `huggingface/` 폴더를
+정리합니다. 이 폴더는 실수로 커밋되지 않도록 `.gitignore`에 남겨 두었습니다.
+
+## 되돌리기
+
+1. `docker compose down`으로 컨테이너를 내립니다.
+2. 옮긴 폴더를 `mv`로 원래 위치에 돌려놓습니다.
+3. 이전 커밋으로 돌아가 `docker compose up -d --build`를 실행합니다.

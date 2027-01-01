@@ -2,197 +2,273 @@
 
 ![ModelFactory AI model workshop](assets/modelfactory-hero_title.png)
 
-PyTorch와 Hugging Face로 모델을 개발하고, NVIDIA Triton Inference Server와
-TensorRT-LLM으로 모델을 서빙하기 위한 Docker Compose 환경입니다.
+PyTorch와 Hugging Face로 모델을 만들고, 비전 모델은 NVIDIA Triton으로,
+언어모델은 vLLM으로 서빙하는 Docker Compose 환경입니다.
+
+> [!WARNING]
+> **이전 구조(`huggingface/workspace`, `huggingface/model_repository`)로 쓰던
+> 서버에서는 바로 실행하지 마세요.** 새 Compose가 연결하는 폴더가 아직 없어서
+> 컨테이너가 빈 상태로 만들어집니다. 먼저 [이전 안내](docs/migration.md)대로 폴더를
+> 옮겨야 합니다.
+
+## 모델이 서빙되기까지
+
+```text
+workspace/             deployment/                서빙
+모델 제작, 실험   →    vision/<모델>/<버전>   →   triton
+                  →    llm/<모델>/<버전>      →   vllm
+```
+
+1. `huggingface` 컨테이너의 `/workspace`에서 모델을 만들고 실험합니다.
+2. 완성한 모델만 `deployment`로 복사합니다.
+3. 서빙 컨테이너는 `deployment`만 읽습니다. 실험 중인 파일을 고쳐도 서빙 중인
+   모델은 바뀌지 않습니다.
 
 ## 사전 요구사항
 
 - Docker 및 Docker Compose
-- NVIDIA GPU 드라이버
-- NVIDIA Container Toolkit
+- NVIDIA GPU 드라이버와 NVIDIA Container Toolkit
 - 호스트 데이터셋 경로 `/mnt/datasets` (사용하지 않으면 Compose에서 제거 가능)
 
 ## 서비스
 
-### `huggingface`
+| 서비스 | 역할 | 베이스 이미지 | 실행 |
+|---|---|---|---|
+| `huggingface` | 모델 개발, 학습, 변환 | `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel` | 기본 |
+| `triton` | 비전 모델 서빙 | `nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3` | 기본 |
+| `vllm` | 언어모델 서빙 (OpenAI 호환 API) | `vllm/vllm-openai:v0.32.0-cu129` | `--profile llm` |
+| `gateway` | 인터넷에서 호출할 때의 입구 | `caddy:2.11` | `--profile public` |
 
-모델 개발, 학습 및 변환 작업을 위한 컨테이너입니다.
-
-- 로컬 이미지: `mf-huggingface:1.0`
-- 베이스 이미지: `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel`
-- 컨테이너 이름: `huggingface`
-- 작업 경로: `/workspace`
-- Codex 기본 경로: `/root/.codex`
-- 공유 메모리: `128gb`
-- GPU: 전체 GPU 사용
-- 실행 명령: `sleep infinity`
-
-`requirements.txt`에 정의된 JupyterLab, IPykernel, Transformers, Datasets,
-Ultralytics 및 데이터 과학 패키지가 이미지 빌드 중 설치됩니다. PyTorch는
-베이스 이미지에 포함되어 있습니다. Node.js와 npm은 베이스 이미지의
-Ubuntu/Debian 패키지 저장소를 통해 설치됩니다.
-
-### `triton`
-
-TensorRT-LLM backend가 포함된 Triton 추론 서버입니다.
-
-- 로컬 이미지: `mf-triton-server:1.0`
-- 베이스 이미지: `nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3`
-- 컨테이너 이름: `triton`
-- 모델 저장소: `/models`
-- 공유 메모리: `64gb`
-- GPU: 전체 GPU 사용
-
-| 용도 | 호스트 포트 | 컨테이너 포트 |
-|---|---:|---:|
-| HTTP API | `18000` | `8000` |
-| gRPC API | `18001` | `8001` |
-| Prometheus Metrics | `18002` | `8002` |
+vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. 여러 요청을 묶어서
+처리하고 반복되는 지시문의 계산을 재사용하므로 에이전트에 적합합니다.
 
 ## 디렉터리 구조
 
 ```text
 .
-├── .dockerignore
 ├── docker-compose.yaml
-├── requirements.txt
-├── huggingface/
-│   ├── Dockerfile
-│   ├── cache/                     # Codex 데이터(Git 제외)
-│   ├── workspace/
-│   │   └── .cache/huggingface/   # 실행 중 생성되는 Hugging Face 캐시
-│   └── model_repository/         # Hugging Face와 Triton이 공유하는 모델 저장소
-└── triton/
-    └── Dockerfile
+├── requirements.txt               # huggingface 이미지의 Python 패키지
+├── .env.example                   # 환경 변수 예시
+├── docker/
+│   ├── huggingface/Dockerfile
+│   ├── triton/Dockerfile
+│   ├── vllm/Dockerfile
+│   └── gateway/                   # Dockerfile, Caddyfile
+├── docs/migration.md              # 이전 구조에서 옮기는 방법
+├── workspace/                     # 모델 제작, 실험 (Git 제외)
+├── deployment/                    # 서빙할 모델
+│   ├── vision/<모델>/
+│   │   ├── config.pbtxt           # Triton 설정 (Git 포함)
+│   │   └── 1/, 2/                 # 모델 파일 (Git 제외)
+│   └── llm/<모델>/
+│       ├── config.yaml            # vLLM 설정 (Git 포함)
+│       └── 1/, 2/                 # 모델 파일 (Git 제외)
+└── cache/                         # 실행 중 생기는 파일 (Git 제외)
+    ├── codex/                     # Codex 데이터와 로그인 정보, 삭제 금지
+    ├── triton/                    # 지워도 다시 생성
+    ├── vllm/                      # 지워도 다시 생성
+    └── gateway/                   # HTTPS 인증서
 ```
 
-## 볼륨과 경로 연결
+## 볼륨
 
-작업 파일, 모델 저장소 및 Hugging Face 캐시는 호스트의 `huggingface/`
-폴더에 저장됩니다. Codex 사용자 데이터는 Git에서 제외된
-`./huggingface/cache`에 저장됩니다.
+| 호스트 경로 | `huggingface` | `triton` | `vllm` | `gateway` |
+|---|---|---|---|---|
+| `./workspace` | `/workspace` | - | - | - |
+| `./deployment` | `/workspace/deployment` | - | - | - |
+| `./deployment/vision` | - | `/models` (읽기 전용) | - | - |
+| `./deployment/llm` | - | - | `/models` (읽기 전용) | - |
+| `./cache/codex` | `/root/.codex` | - | - | - |
+| `./cache/triton` | - | `/root/.cache` | - | - |
+| `./cache/vllm` | - | - | `/root/.cache` | - |
+| `./cache/gateway` | - | - | - | `/data` |
+| `/mnt/datasets` | `/workspace/datasets` | - | - | - |
 
-| 호스트 경로 | `huggingface` 컨테이너 | `triton` 컨테이너 |
-|---|---|---|
-| `./huggingface/workspace` | `/workspace` | - |
-| `./huggingface/cache` | `/root/.codex` | - |
-| `./huggingface/workspace/.cache/huggingface` | `/workspace/.cache/huggingface` | `/root/.cache/huggingface` |
-| `./huggingface/model_repository` | `/workspace/model_repository` | `/models` |
-| `/mnt/datasets` | `/workspace/datasets` | - |
+## 네트워크와 포트
 
-Codex는 공식 설치 스크립트의 Linux 기본값을 사용합니다. 실행 명령은
-`/root/.local/bin/codex`, 설정·인증·세션 및 standalone 패키지 데이터는
-`/root/.codex`에 저장됩니다. `/root/.codex`는 `./huggingface/cache`와
-연결되며, 이 폴더는 `.gitignore`와 `.dockerignore`에서 제외됩니다.
-빈 캐시로 처음 실행할 때는 이미지에 보관된 기본 설치 파일을 자동으로
-초기화합니다.
+모든 컨테이너는 `modelfactory` 네트워크에서 이름으로 서로를 부릅니다. 예를 들어
+`huggingface` 안에서는 `http://triton:8000`과 `http://vllm:8000/v1`을 씁니다.
 
-PyTorch 컨테이너에서 `/workspace/model_repository`에 모델을 내보내면 호스트의
-`huggingface/model_repository`에 저장되고, Triton은 같은 파일을 `/models`에서
-읽습니다.
+| 호스트 포트 | 컨테이너 | 용도 | 접속 범위 |
+|---:|---|---|---|
+| `18000` | `gateway:443` | 외부 호출 (HTTPS) | 외부, 켰을 때만 |
+| `18001` | `triton:8000` | HTTP API | 서버 안 |
+| `18002` | `triton:8001` | gRPC API | 서버 안 |
+| `18003` | `triton:8002` | Prometheus Metrics | 서버 안 |
+| `18004` | `vllm:8000` | 언어모델 API | 서버 안 |
 
-## 모델 개발에서 Triton 서빙까지
-
-Hugging Face 컨테이너에서 모델을 학습·변환·양자화한 뒤 Triton 모델 저장소
-형식으로 `/workspace/model_repository`에 내보냅니다.
-
-```text
-/workspace/model_repository/
-└── <model-name>/
-    ├── config.pbtxt
-    └── 1/
-        └── <quantized-model-file>
-```
-
-이 경로는 두 컨테이너에 동시에 마운트되어 별도 복사 없이 Triton에서
-`/models/<model-name>`으로 보입니다. Triton은 기본 설정에서 시작 시 모델
-저장소를 읽으므로, 실행 중에 새 모델을 추가했다면 Triton을 재시작합니다.
+다른 PC에서는 SSH 터널로 접속합니다.
 
 ```bash
-docker compose restart triton
-curl http://localhost:18000/v2/health/ready
+ssh -L 18001:localhost:18001 -L 18004:localhost:18004 <서버>
 ```
 
-Hugging Face 캐시는 다음 경로를 사용합니다.
+네트워크 대역 `10.210.0.0/24`가 사용 중인 네트워크와 겹치면
+`docker-compose.yaml`의 `networks`에서 바꿉니다.
 
-```text
-HF_HOME=/workspace/.cache/huggingface
-HF_HUB_CACHE=/workspace/.cache/huggingface/hub
-HF_DATASETS_CACHE=/workspace/.cache/huggingface/datasets
-```
-
-## Hugging Face 토큰
-
-비공개 모델이나 gated 모델을 사용하려면 실행 전에 토큰을 설정합니다.
+## 시작하기
 
 ```bash
-export HF_TOKEN=your_huggingface_token
-```
-
-토큰을 설정하지 않아도 공개 모델은 사용할 수 있습니다.
-
-## 실행 방법
-
-두 이미지를 빌드하고 모든 서비스를 시작합니다.
-
-```bash
+cp .env.example .env
 docker compose up -d --build
 ```
 
-서비스를 개별적으로 시작할 수도 있습니다.
+`huggingface`와 `triton`이 켜집니다. `.env`는 Git에 올라가지 않습니다.
 
-```bash
-docker compose up -d huggingface
-docker compose up -d triton
-```
+| 변수 | 용도 |
+|---|---|
+| `HF_TOKEN` | 비공개 또는 gated 모델을 받을 때 |
+| `LLM_MODEL` | 서빙할 `deployment/llm` 아래의 폴더 이름 |
+| `VLLM_API_KEY` | vLLM을 호출할 때 필요한 키. 비우면 인증 없이 열림 |
+| `GATEWAY_DOMAIN`, `GATEWAY_API_KEY` | `gateway`를 켤 때만 |
 
-PyTorch 컨테이너에 접속합니다.
-
-```bash
-docker exec -it huggingface bash
-```
-
-GPU 인식 여부를 확인합니다.
+동작을 확인합니다.
 
 ```bash
 docker exec huggingface python -c \
   "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
+curl http://localhost:18001/v2/health/ready
 ```
 
-Triton 로그와 준비 상태를 확인합니다.
+컨테이너에 접속하거나 로그를 볼 때는 다음을 씁니다. 로그는 컨테이너마다 최대
+150MB까지 보관합니다.
 
 ```bash
+docker exec -it huggingface bash
 docker compose logs -f triton
-curl http://localhost:18000/v2/health/ready
 ```
 
-Prometheus metrics는 다음 주소에서 확인할 수 있습니다.
+서비스를 종료해도 호스트의 모델과 캐시는 그대로 남습니다.
+
+```bash
+docker compose --profile llm --profile public down
+```
+
+## 비전 모델 배포 (Triton)
+
+버전 폴더의 이름은 `1`, `2`처럼 숫자로 씁니다. Triton은 `v1`이나 `01` 같은 이름을
+무시합니다.
 
 ```text
-http://localhost:18002/metrics
+deployment/vision/<모델>/
+├── config.pbtxt
+└── 1/
+    └── <모델 파일>
 ```
 
-서비스를 종료합니다. 호스트의 모델과 캐시는 그대로 유지됩니다.
+Triton은 시작할 때 모델을 읽으므로, 새 모델이나 버전을 넣은 뒤 재시작합니다.
 
 ```bash
-docker compose down
+docker compose restart triton
+curl http://localhost:18001/v2/health/ready
+```
+
+## 언어모델 배포 (vLLM)
+
+### 1. 모델 내보내기
+
+Hugging Face 형식(`config.json`, 토크나이저, `*.safetensors`)의 폴더를
+`deployment/llm/<모델>/<버전>`에 넣습니다. 아래 명령은 `huggingface` 컨테이너 안에서
+실행합니다.
+
+```bash
+# 직접 만든 모델
+mkdir -p /workspace/deployment/llm/<모델>
+cp -rL /workspace/<결과 폴더> /workspace/deployment/llm/<모델>/.1.tmp
+mv /workspace/deployment/llm/<모델>/.1.tmp /workspace/deployment/llm/<모델>/1
+
+# Hugging Face에서 바로 받기
+hf download <모델 이름> --local-dir /workspace/deployment/llm/<모델>/1
+```
+
+Hugging Face 캐시의 `snapshots` 폴더에는 실제 파일이 아니라 심볼릭 링크가 들어
+있습니다. 캐시에서 복사할 때는 `cp -rL`로 실제 파일을 복사해야 서빙 컨테이너에서
+링크가 끊기지 않습니다.
+
+### 2. 설정 작성
+
+[`deployment/llm/gemma-4-31b/config.yaml`](deployment/llm/gemma-4-31b/config.yaml)을
+참고해 모델 폴더에 `config.yaml`을 만듭니다. 항목은 `vllm serve`의 옵션 이름과
+같습니다.
+
+| 항목 | 의미 |
+|---|---|
+| `model` | 서빙할 버전의 경로. 예: `/models/gemma-4-31b/1` |
+| `max-model-len` | 한 대화에서 쓸 수 있는 최대 토큰 수 |
+| `gpu-memory-utilization` | vLLM이 차지할 GPU 메모리 비율 |
+| `tool-call-parser`, `chat-template` | 에이전트의 도구 호출 형식. 모델마다 다름 |
+
+`gpu-memory-utilization`이 `0.85`이면 GPU 대부분을 씁니다. 학습하거나 다른 모델을
+함께 서빙할 때는 vLLM을 끄거나 이 값을 낮춥니다.
+
+### 3. 실행과 호출
+
+`.env`의 `LLM_MODEL`과 `VLLM_API_KEY`를 정한 뒤 실행합니다.
+
+```bash
+docker compose --profile llm up -d --build vllm
+docker compose logs -f vllm
+```
+
+```bash
+curl http://localhost:18004/v1/chat/completions \
+  -H "Authorization: Bearer <VLLM_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "gemma-4-31b", "messages": [{"role": "user", "content": "안녕"}]}'
+```
+
+### 4. 버전 바꾸기
+
+새 버전을 `2` 폴더에 넣고 `config.yaml`의 `model`을 `/models/<모델>/2`로 고친 뒤
+재시작합니다. 되돌릴 때는 `1`로 바꿉니다.
+
+```bash
+docker compose --profile llm restart vllm
+```
+
+### 드라이버와 이미지
+
+`v0.32.0-cu129`는 CUDA 12용 이미지입니다. 이후의 vLLM 이미지는 CUDA 13용이며
+기본적으로 580 이상의 드라이버가 필요합니다. 버전은 `docker/vllm/Dockerfile`에서
+바꿉니다.
+
+## 인터넷에서 호출하기 (선택)
+
+`triton`과 `vllm`을 직접 열지 않고 `gateway`만 엽니다. `gateway`는 API 키를
+확인하고 아래 추론 주소만 통과시킵니다.
+
+- `/v2/models/<모델>/infer`, `/v2/models/<모델>/versions/<버전>/infer`
+- `/v1/chat/completions`, `/v1/models`
+
+요청은 IP마다 분당 60회, 크기는 20MB로 제한합니다. `docker/gateway/Caddyfile`에서
+바꿀 수 있습니다.
+
+1. 도메인이 서버의 외부 IP를 가리키게 합니다.
+2. 공유기나 방화벽에서 외부 `443`을 서버의 `18000`으로 연결합니다. 외부 포트가
+   `443`이 아니면 HTTPS 인증서를 자동으로 발급받지 못합니다.
+3. `.env`에 `GATEWAY_DOMAIN`과 긴 무작위 `GATEWAY_API_KEY`를 넣습니다.
+4. `docker compose --profile public up -d --build gateway`로 켭니다.
+
+```bash
+curl https://<도메인>/v2/models/<모델>/infer \
+  -H "Authorization: Bearer <GATEWAY_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d @request.json
 ```
 
 ## 의존성 변경
 
-`requirements.txt`를 변경한 뒤 PyTorch 이미지를 다시 빌드합니다.
+`requirements.txt`를 바꾼 뒤 이미지를 다시 빌드합니다. 컨테이너가 새로 만들어지므로
+안에서 직접 설치한 패키지는 사라집니다.
 
 ```bash
-docker compose build huggingface
-docker compose up -d huggingface
+docker compose up -d --build huggingface
 ```
 
 ## 참고사항
 
-- 두 서비스가 동시에 같은 GPU를 사용하면 GPU 메모리가 부족할 수 있습니다.
+- 여러 서비스가 같은 GPU를 쓰면 GPU 메모리가 부족할 수 있습니다.
 - `shm_size`는 호스트의 실제 메모리 용량에 맞게 조절해야 합니다.
-- `ipc: host`는 PyTorch 멀티프로세싱에 유용하지만 컨테이너 격리 수준을
-  낮춥니다.
-- Hugging Face 캐시와 모델 저장소 내용은 `.gitignore`에서 제외되지만
-  호스트에는 계속 보존됩니다.
-- Codex 영속 데이터는 Git에서 제외된 `./huggingface/cache`에 보존됩니다.
+- `ipc: host`는 PyTorch 멀티프로세싱에 유용하지만 컨테이너 격리 수준을 낮춥니다.
+- Codex 실행 파일과 데이터는 `cache/codex`에 있습니다. 빈 폴더로 처음 실행하면
+  이미지에 보관된 기본 설치 파일로 초기화합니다.

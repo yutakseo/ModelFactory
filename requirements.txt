@@ -13,8 +13,12 @@ safetensors
 sentencepiece
 protobuf
 ultralytics
-datasets
 diffusers
+
+# Language model fine-tuning
+peft
+trl
+bitsandbytes
 
 # Data science and utilities
 click>=8,<8.4,!=8.3.0

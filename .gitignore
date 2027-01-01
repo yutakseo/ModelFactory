@@ -4,10 +4,17 @@
 !.env.example
 .codex/
 .codex-persistent/
-huggingface/.cache/
-huggingface/cache/
+/cache/
 
-# Generated models and workspace files
-huggingface/model_repository/*
-!huggingface/model_repository/.gitkeep
-huggingface/workspace/*
+# Workspace files
+/workspace/
+
+# Released models: track only serving configs
+/deployment/**
+!/deployment/**/
+!/deployment/vision/.gitkeep
+!/deployment/vision/*/config.pbtxt
+!/deployment/llm/*/config.yaml
+
+# Previous layout: keeps credentials and weights out of Git until migrated
+/huggingface/
