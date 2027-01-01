@@ -15,7 +15,7 @@
 | `huggingface/workspace` | `workspace` | `/workspace` (그대로) |
 | `huggingface/cache` | `cache/codex` | `/root/.codex` (그대로) |
 | `huggingface/model_repository/<비전 모델>` | `deployment/vision/<모델>` | `huggingface`: `/workspace/model_repository` → `/workspace/deployment/vision`<br>`triton`: `/models` (그대로) |
-| `huggingface/model_repository/<언어모델>` | `deployment/llm/<모델>/<버전>` | `vllm`: `/models` |
+| 언어모델 (GGUF가 아닌 Hugging Face 형식) | `deployment/llm/<모델>/<버전>` | `vllm`: `/models` |
 
 Triton에는 더 이상 `workspace/.cache/huggingface`가 연결되지 않습니다.
 
@@ -103,8 +103,8 @@ mkdir -p deployment/llm/<모델>
 mv <모델 파일이 있는 폴더> deployment/llm/<모델>/1
 ```
 
-언어모델이 Hugging Face 형식이 아니면 vLLM으로 바로 서빙할 수 없습니다. 이 경우
-원본을 보관해 두고 모델을 다시 내보냅니다.
+GGUF(`*.gguf`) 파일은 이 구성의 vLLM에서 쓸 수 없으므로 옮기지 않습니다. 원본은
+그대로 두고, 서빙할 모델은 5단계에서 새로 받습니다.
 
 ## 4. 다시 켜고 확인
 
@@ -116,7 +116,28 @@ curl http://localhost:18001/v2/health/ready
 ```
 
 작업 파일과 모델이 모두 보이는지 확인한 뒤에만 남은 `huggingface/` 폴더를
-정리합니다. 이 폴더는 실수로 커밋되지 않도록 `.gitignore`에 남겨 두었습니다.
+정리합니다. 보관할 GGUF 파일이 있으면 먼저 `workspace`로 옮깁니다. 이 폴더는 실수로 커밋되지 않도록 `.gitignore`에 남겨 두었습니다.
+
+## 5. 언어모델 받아서 켜기
+
+Gemma 4 31B 4비트 모델을 받습니다. 23GB이고 로그인은 필요 없습니다.
+
+```bash
+df -h .
+docker exec huggingface hf download google/gemma-4-31B-it-qat-w4a16-ct \
+  --local-dir /workspace/deployment/llm/gemma-4-31b/1
+```
+
+`.env.example`을 `.env`로 복사해 `LLM_MODEL=gemma-4-31b`와 `VLLM_API_KEY`를 정한 뒤
+켭니다. GPU 메모리가 약 34GB 비어 있어야 합니다.
+
+```bash
+nvidia-smi
+docker compose --profile llm up -d --build vllm
+docker compose logs -f vllm
+
+curl http://localhost:18004/v1/models -H "Authorization: Bearer <VLLM_API_KEY>"
+```
 
 ## 되돌리기
 

@@ -178,8 +178,12 @@ cp -rL /workspace/<결과 폴더> /workspace/deployment/llm/<모델>/.1.tmp
 mv /workspace/deployment/llm/<모델>/.1.tmp /workspace/deployment/llm/<모델>/1
 
 # Hugging Face에서 바로 받기
-hf download <모델 이름> --local-dir /workspace/deployment/llm/<모델>/1
+hf download google/gemma-4-31B-it-qat-w4a16-ct \
+  --local-dir /workspace/deployment/llm/gemma-4-31b/1
 ```
+
+Ollama나 llama.cpp에서 쓰는 GGUF 파일은 이 구성의 vLLM에서 쓸 수 없습니다. 위의
+Gemma 4 31B 4비트 모델은 23GB이고 로그인 없이 받을 수 있습니다.
 
 Hugging Face 캐시의 `snapshots` 폴더에는 실제 파일이 아니라 심볼릭 링크가 들어
 있습니다. 캐시에서 복사할 때는 `cp -rL`로 실제 파일을 복사해야 서빙 컨테이너에서
@@ -196,10 +200,16 @@ Hugging Face 캐시의 `snapshots` 폴더에는 실제 파일이 아니라 심�
 | `model` | 서빙할 버전의 경로. 예: `/models/gemma-4-31b/1` |
 | `max-model-len` | 한 대화에서 쓸 수 있는 최대 토큰 수 |
 | `gpu-memory-utilization` | vLLM이 차지할 GPU 메모리 비율 |
+| `limit-mm-per-prompt` | 요청 하나에 넣을 수 있는 이미지와 영상 수. `0`이면 받지 않음 |
 | `tool-call-parser`, `chat-template` | 에이전트의 도구 호출 형식. 모델마다 다름 |
 
-`gpu-memory-utilization`이 `0.85`이면 GPU 대부분을 씁니다. 학습하거나 다른 모델을
-함께 서빙할 때는 vLLM을 끄거나 이 값을 낮춥니다.
+예시 설정은 48GB GPU에서 다른 작업이 9.5GB를 쓰는 상태로 시험한 값입니다. 이미지와
+영상 입력을 꺼서 컨텍스트를 64K까지 쓰고, GPU 메모리는 약 34GB를 차지합니다.
+
+- 시작할 때 GPU 메모리가 부족하다고 나오면 `gpu-memory-utilization`을 낮추거나 다른
+  작업을 끕니다.
+- 이미지를 입력하려면 `limit-mm-per-prompt`의 `image`를 `1` 이상으로 바꾸고
+  `max-model-len`을 `32768` 정도로 낮춰서 시작합니다.
 
 ### 3. 실행과 호출
 
@@ -229,8 +239,11 @@ docker compose --profile llm restart vllm
 ### 드라이버와 이미지
 
 `v0.32.0-cu129`는 CUDA 12용 이미지입니다. 이후의 vLLM 이미지는 CUDA 13용이며
-기본적으로 580 이상의 드라이버가 필요합니다. 버전은 `docker/vllm/Dockerfile`에서
-바꿉니다.
+기본적으로 580 이상의 드라이버가 필요합니다. 이 이미지는 RTX A6000과 드라이버
+570에서 동작을 확인했습니다.
+
+이미지에 든 `torchcodec`은 CUDA 13용이라 그대로 두면 서버가 시작하자마자 꺼집니다.
+그래서 `docker/vllm/Dockerfile`에서 지웁니다. 버전도 이 파일에서 바꿉니다.
 
 ## 인터넷에서 호출하기 (선택)
 

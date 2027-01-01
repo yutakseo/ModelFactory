@@ -1,7 +1,10 @@
 model: /models/gemma-4-31b/1
 served-model-name: gemma-4-31b
-max-model-len: 32768
-gpu-memory-utilization: 0.85
+max-model-len: 65536
+gpu-memory-utilization: 0.73
+limit-mm-per-prompt:
+  image: 0
+  video: 0
 enable-auto-tool-choice: true
 tool-call-parser: gemma4
 reasoning-parser: gemma4
