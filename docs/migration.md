@@ -14,6 +14,7 @@
 |---|---|---|
 | `huggingface/workspace` | `workspace` | `/workspace` (그대로) |
 | `huggingface/cache` | `cache/codex` | `/root/.codex` (그대로) |
+| 컨테이너 안의 `/root/.claude`, `/root/.claude.json` | `cache/claude` | `/root/.claude` |
 | `huggingface/model_repository/<비전 모델>` | `deployment/vision/<모델>` | `huggingface`: `/workspace/model_repository` → `/workspace/deployment/vision`<br>`triton`: `/models` (그대로) |
 | 언어모델 (GGUF가 아닌 Hugging Face 형식) | `deployment/llm/<모델>/<버전>` | `vllm`: `/models` |
 
@@ -63,19 +64,36 @@ docker exec huggingface python -m pip freeze > ~/huggingface-pip.txt
 ```
 
 계속 쓸 패키지는 `requirements.txt`나 `docker/huggingface/Dockerfile`에 넣고,
-필요한 설정 파일은 `workspace`에 복사해 둡니다.
+필요한 설정 파일은 `workspace`에 복사해 둡니다. Claude Code의 로그인과 대화 기록은
+3단계에서 옮깁니다.
 
 ## 3. 내리고 옮기기
 
-컨테이너를 켜 둔 채 폴더를 옮기지 마세요. 컨테이너를 내리는 명령은 기존
-`docker-compose.yaml`이 있는 상태에서 실행합니다.
+컨테이너를 켜 둔 채 폴더를 옮기지 마세요. 먼저 멈추고 새 버전을 받습니다. 이때
+`.gitignore`도 바뀌어, 아래에서 옮길 로그인 정보가 Git에 올라가지 않습니다.
 
 ```bash
-docker compose down
-
+docker stop huggingface triton
 git pull
-
 mkdir -p cache
+```
+
+Claude Code의 기록은 컨테이너 안에만 있으므로, **컨테이너를 지우기 전에** 복사합니다.
+
+```bash
+ls cache/claude            # 없다고 나와야 합니다
+docker cp huggingface:/root/.claude cache/claude
+docker cp huggingface:/root/.claude.json cache/claude/.claude.json
+
+ls -la cache/claude        # .credentials.json, .claude.json, projects가 있어야 합니다
+git status --short         # cache가 나오지 않아야 합니다
+```
+
+복사한 것을 확인한 뒤에만 컨테이너를 지우고 폴더를 옮깁니다.
+
+```bash
+docker rm huggingface triton
+docker network rm modelfactory_default
 mv huggingface/workspace workspace
 mv huggingface/cache cache/codex
 ```
@@ -106,8 +124,11 @@ GGUF(`*.gguf`) 파일은 이 구성의 vLLM에서 쓸 수 없으므로 옮기지
 docker compose up -d --build
 
 docker exec huggingface ls /workspace
+docker exec huggingface claude auth status
 curl http://localhost:18000/v2/health/ready
 ```
+
+이전 Claude 대화는 컨테이너의 같은 작업 폴더에서 `claude --resume`으로 이어 갑니다.
 
 작업 파일과 모델이 모두 보이는지 확인한 뒤에만 남은 `huggingface/` 폴더를
 정리합니다. 보관할 GGUF 파일이 있으면 먼저 `workspace`로 옮깁니다. 이 폴더는 실수로 커밋되지 않도록 `.gitignore`에 남겨 두었습니다.
@@ -137,6 +158,6 @@ curl http://localhost:18003/v1/models -H "Authorization: Bearer <VLLM_API_KEY>"
 
 ## 되돌리기
 
-1. `docker compose down`으로 컨테이너를 내립니다.
+1. `docker compose down`으로 컨테이너를 내립니다. `cache/claude`는 지우지 않습니다.
 2. 옮긴 폴더를 `mv`로 원래 위치에 돌려놓습니다.
 3. 이전 커밋으로 돌아가 `docker compose up -d --build`를 실행합니다.

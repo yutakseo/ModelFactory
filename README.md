@@ -63,6 +63,7 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 │       └── 1/, 2/                 # 모델 파일 (Git 제외)
 └── cache/                         # 실행 중 생기는 파일 (Git 제외)
     ├── codex/                     # Codex 데이터와 로그인 정보, 삭제 금지
+    ├── claude/                    # Claude Code 로그인과 대화 기록, 삭제 금지
     ├── triton/                    # 지워도 다시 생성
     └── vllm/                      # 지워도 다시 생성
 ```
@@ -76,6 +77,7 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 | `./deployment/vision` | - | `/models` (읽기 전용) | - |
 | `./deployment/llm` | - | - | `/models` (읽기 전용) |
 | `./cache/codex` | `/root/.codex` | - | - |
+| `./cache/claude` | `/root/.claude` | - | - |
 | `./cache/triton` | - | `/root/.cache` | - |
 | `./cache/vllm` | - | - | `/root/.cache` |
 | `/mnt/datasets` | `/workspace/datasets` | - | - |
@@ -276,3 +278,5 @@ docker compose up -d --build huggingface
 - `ipc: host`는 PyTorch 멀티프로세싱에 유용하지만 컨테이너 격리 수준을 낮춥니다.
 - Codex 실행 파일과 데이터는 `cache/codex`에 있습니다. 빈 폴더로 처음 실행하면
   이미지에 보관된 기본 설치 파일로 초기화합니다.
+- Claude Code는 이미지에 설치되어 있고, 로그인과 대화 기록은 `cache/claude`에 있습니다.
+  컨테이너를 새로 만들어도 `claude --resume`으로 이전 대화를 이어 갈 수 있습니다.

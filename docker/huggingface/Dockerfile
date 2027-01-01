@@ -17,6 +17,10 @@ RUN apt-get update \
     && cp -a /root/.codex /opt/codex-default \
     && rm -rf /var/lib/apt/lists/*
 
+RUN cd /tmp \
+    && curl -fsSL https://claude.ai/install.sh | bash \
+    && claude --version
+
 COPY requirements.txt /tmp/requirements.txt
 RUN python -m pip install \
     --break-system-packages \
