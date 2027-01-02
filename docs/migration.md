@@ -18,8 +18,9 @@
 | `huggingface/model_repository/<비전 모델>` | `deployment/vision/<모델>` | `huggingface`: `/workspace/model_repository` → `/workspace/deployment/vision`<br>`triton`: `/models` (그대로) |
 | 언어모델 (GGUF가 아닌 Hugging Face 형식) | `deployment/llm/<모델>/<버전>` | `vllm`: `/models` |
 
-이미지는 새로 만들지 않습니다. `huggingface`는 쓰던 `mf-huggingface:1.0`을 그대로 쓰고,
-`triton`과 `vllm`은 공식 이미지를 씁니다.
+`huggingface`와 `triton`은 쓰던 `mf-huggingface:1.0`과 `mf-triton-server:1.0`을 그대로
+씁니다. `vllm`은 공식 이미지를 받아 `mf-vllm:1.0`이라는 이름을 붙이며, 공식 이미지 외에
+디스크를 더 쓰지 않습니다.
 
 Triton에는 더 이상 `workspace/.cache/huggingface`가 연결되지 않습니다.
 
@@ -99,13 +100,6 @@ docker rm huggingface triton
 docker network rm modelfactory_default
 mv huggingface/workspace workspace
 mv huggingface/cache cache/codex
-```
-
-이전 Triton 이미지는 공식 이미지와 같은 것이므로, 공식 이름을 붙이면 다시 받지 않습니다.
-이름만 하나 늘고 디스크는 더 쓰지 않습니다.
-
-```bash
-docker tag mf-triton-server:1.0 nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3
 ```
 
 같은 디스크 안의 이동이라 모델 크기와 관계없이 금방 끝납니다. 컨테이너가 만든
