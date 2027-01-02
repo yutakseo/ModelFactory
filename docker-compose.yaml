@@ -41,7 +41,8 @@ services:
     command: ["sleep", "infinity"]
 
   triton:
-    image: nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3
+    build: ./docker/triton
+    image: mf-triton-server:1.0
     container_name: triton
     ipc: host
     shm_size: "64gb"
@@ -66,7 +67,8 @@ services:
       - exec tritonserver --model-repository=/models
 
   vllm:
-    image: vllm/vllm-openai:v0.32.0-cu129
+    build: ./docker/vllm
+    image: mf-vllm:1.0
     container_name: vllm
     profiles: ["llm"]
     entrypoint: ["/bin/bash", "/opt/modelfactory/entrypoint.sh"]

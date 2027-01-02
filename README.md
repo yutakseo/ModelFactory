@@ -35,11 +35,12 @@ workspace/             deployment/                서빙
 | 서비스 | 역할 | 이미지 | 실행 |
 |---|---|---|---|
 | `huggingface` | 모델 개발, 학습, 변환 | `mf-huggingface:1.0` (공식 `pytorch/pytorch`에 도구를 더한 것) | 기본 |
-| `triton` | 비전 모델 서빙 | `nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3` | 기본 |
-| `vllm` | 언어모델 서빙 (OpenAI 호환 API) | `vllm/vllm-openai:v0.32.0-cu129` | `--profile llm` |
+| `triton` | 비전 모델 서빙 | `mf-triton-server:1.0` (공식 `nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3`) | 기본 |
+| `vllm` | 언어모델 서빙 (OpenAI 호환 API) | `mf-vllm:1.0` (공식 `vllm/vllm-openai:v0.32.0-cu129`) | `--profile llm` |
 
-`triton`과 `vllm`은 공식 이미지를 그대로 받아 씁니다. 직접 만드는 이미지는
-`huggingface` 하나이고, 서버에 `mf-huggingface:1.0`이 이미 있으면 다시 만들지 않습니다.
+이미지와 버전은 서비스마다 `docker/<서비스>/Dockerfile`에서 관리합니다. `triton`과
+`vllm`의 Dockerfile은 공식 이미지를 지정하는 `FROM` 한 줄이라, 공식 이미지 외에 디스크를
+더 쓰지 않습니다. 서버에 `mf-huggingface:1.0`이 이미 있으면 다시 만들지 않습니다.
 
 vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. 여러 요청을 묶어서
 처리하고 반복되는 지시문의 계산을 재사용하므로 에이전트에 적합합니다.
@@ -53,7 +54,8 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 ├── .env.example                   # 환경 변수 예시
 ├── docker/
 │   ├── huggingface/               # Dockerfile, 시작 스크립트
-│   └── vllm/                      # 시작 스크립트, 키 검사와 주소 제한
+│   ├── triton/                    # Dockerfile
+│   └── vllm/                      # Dockerfile, 시작 스크립트, 키 검사와 주소 제한
 ├── docs/migration.md              # 이전 구조에서 옮기는 방법
 ├── workspace/                     # 모델 제작, 실험 (Git 제외)
 ├── deployment/                    # 서빙할 모델
@@ -108,7 +110,7 @@ docker compose up -d
 ```
 
 `huggingface`와 `triton`이 켜집니다. 처음 실행하면 공식 이미지를 받고
-`mf-huggingface:1.0`을 만듭니다. `.env`는 Git에 올라가지 않습니다.
+각 Dockerfile로 이미지를 준비합니다. `.env`는 Git에 올라가지 않습니다.
 
 | 변수 | 용도 |
 |---|---|
@@ -243,7 +245,7 @@ docker compose --profile llm restart vllm
 
 이미지에 든 `torchcodec`은 CUDA 13용이라 그대로 두면 서버가 시작하자마자 꺼집니다.
 그래서 컨테이너가 시작할 때 `docker/vllm/entrypoint.sh`가 지웁니다. 이미지 버전은
-`docker-compose.yaml`에서 바꿉니다.
+`docker/vllm/Dockerfile`에서 바꿉니다.
 
 ## 다른 기기에서 호출하기
 
@@ -269,6 +271,16 @@ sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport 18000 \
 ```
 
 서버 안에서만 쓰려면 `docker-compose.yaml`의 포트 앞에 `127.0.0.1:`을 붙입니다.
+
+## 이미지 버전 변경
+
+`docker/triton/Dockerfile`이나 `docker/vllm/Dockerfile`의 `FROM`을 고친 뒤 그 서비스만
+다시 빌드합니다. 서비스 이름을 빼고 `--build`를 쓰면 `huggingface`까지 새로 만듭니다.
+
+```bash
+docker compose up -d --build triton
+docker compose --profile llm up -d --build vllm
+```
 
 ## 의존성 변경
 
