@@ -18,6 +18,9 @@
 | `huggingface/model_repository/<비전 모델>` | `deployment/vision/<모델>` | `huggingface`: `/workspace/model_repository` → `/workspace/deployment/vision`<br>`triton`: `/models` (그대로) |
 | 언어모델 (GGUF가 아닌 Hugging Face 형식) | `deployment/llm/<모델>/<버전>` | `vllm`: `/models` |
 
+이미지는 새로 만들지 않습니다. `huggingface`는 쓰던 `mf-huggingface:1.0`을 그대로 쓰고,
+`triton`과 `vllm`은 공식 이미지를 씁니다.
+
 Triton에는 더 이상 `workspace/.cache/huggingface`가 연결되지 않습니다.
 
 ## 포트
@@ -63,9 +66,9 @@ docker diff huggingface | grep -vE "^. /(proc|sys|tmp|run|workspace)"
 docker exec huggingface python -m pip freeze > ~/huggingface-pip.txt
 ```
 
-계속 쓸 패키지는 `requirements.txt`나 `docker/huggingface/Dockerfile`에 넣고,
-필요한 설정 파일은 `workspace`에 복사해 둡니다. Claude Code의 로그인과 대화 기록은
-3단계에서 옮깁니다.
+필요한 파일은 `workspace`에 복사해 둡니다. Claude Code의 로그인과 대화 기록은 3단계에서
+옮깁니다. 컨테이너 전체를 `docker commit`으로 백업하면 직접 설치한 프로그램의 크기만큼
+디스크를 더 씁니다. 필요한 것이 작은 파일 몇 개라면 복사로 충분합니다.
 
 ## 3. 내리고 옮기기
 
@@ -98,6 +101,13 @@ mv huggingface/workspace workspace
 mv huggingface/cache cache/codex
 ```
 
+이전 Triton 이미지는 공식 이미지와 같은 것이므로, 공식 이름을 붙이면 다시 받지 않습니다.
+이름만 하나 늘고 디스크는 더 쓰지 않습니다.
+
+```bash
+docker tag mf-triton-server:1.0 nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3
+```
+
 같은 디스크 안의 이동이라 모델 크기와 관계없이 금방 끝납니다. 컨테이너가 만든
 폴더는 root 소유일 수 있어 `sudo`가 필요할 수 있습니다.
 
@@ -120,8 +130,12 @@ GGUF(`*.gguf`) 파일은 이 구성의 vLLM에서 쓸 수 없으므로 옮기지
 
 ## 4. 다시 켜고 확인
 
+`--build`를 붙이지 않습니다. 붙이면 `huggingface` 이미지를 새로 만듭니다.
+
 ```bash
-docker compose up -d --build
+docker image inspect mf-huggingface:1.0 --format '{{.Created}}'   # 이미지가 있는지
+docker compose up -d
+docker compose logs huggingface    # 처음에는 Claude Code를 내려받습니다
 
 docker exec huggingface ls /workspace
 docker exec huggingface claude auth status
@@ -136,13 +150,17 @@ curl http://localhost:18000/v2/health/ready
 ## 5. 언어모델 받아서 켜기
 
 Gemma 4 31B 4비트 모델을 받습니다. 23GB이고 로그인은 필요 없습니다.
-`hf` 명령은 이전 이미지에서 오류가 나므로 4단계에서 새로 빌드한 뒤 실행합니다.
+이전 이미지의 `hf` 명령은 오류가 나므로 Python으로 받습니다.
 
 ```bash
 df -h .
-docker exec huggingface hf download google/gemma-4-31B-it-qat-w4a16-ct \
-  --revision 52f3f65bc7a02d555763bc923bd1d9094898219d \
-  --local-dir /workspace/deployment/llm/gemma-4-31b/1
+docker exec huggingface python -c "
+from huggingface_hub import snapshot_download
+snapshot_download(
+    'google/gemma-4-31B-it-qat-w4a16-ct',
+    revision='52f3f65bc7a02d555763bc923bd1d9094898219d',
+    local_dir='/workspace/deployment/llm/gemma-4-31b/1',
+)"
 ```
 
 `.env.example`을 `.env`로 복사해 `LLM_MODEL=gemma-4-31b`와 `VLLM_API_KEY`를 정한 뒤
@@ -150,7 +168,7 @@ docker exec huggingface hf download google/gemma-4-31B-it-qat-w4a16-ct \
 
 ```bash
 nvidia-smi
-docker compose --profile llm up -d --build vllm
+docker compose --profile llm up -d vllm
 docker compose logs -f vllm
 
 curl http://localhost:18003/v1/models -H "Authorization: Bearer <VLLM_API_KEY>"
@@ -160,4 +178,5 @@ curl http://localhost:18003/v1/models -H "Authorization: Bearer <VLLM_API_KEY>"
 
 1. `docker compose down`으로 컨테이너를 내립니다. `cache/claude`는 지우지 않습니다.
 2. 옮긴 폴더를 `mv`로 원래 위치에 돌려놓습니다.
-3. 이전 커밋으로 돌아가 `docker compose up -d --build`를 실행합니다.
+3. 이전 커밋으로 돌아가 `docker compose up -d`를 실행합니다. 이전 이미지는 그대로 남아
+   있어 다시 만들지 않습니다.

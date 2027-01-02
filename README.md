@@ -32,11 +32,14 @@ workspace/             deployment/                서빙
 
 ## 서비스
 
-| 서비스 | 역할 | 베이스 이미지 | 실행 |
+| 서비스 | 역할 | 이미지 | 실행 |
 |---|---|---|---|
-| `huggingface` | 모델 개발, 학습, 변환 | `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel` | 기본 |
+| `huggingface` | 모델 개발, 학습, 변환 | `mf-huggingface:1.0` (공식 `pytorch/pytorch`에 도구를 더한 것) | 기본 |
 | `triton` | 비전 모델 서빙 | `nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3` | 기본 |
 | `vllm` | 언어모델 서빙 (OpenAI 호환 API) | `vllm/vllm-openai:v0.32.0-cu129` | `--profile llm` |
+
+`triton`과 `vllm`은 공식 이미지를 그대로 받아 씁니다. 직접 만드는 이미지는
+`huggingface` 하나이고, 서버에 `mf-huggingface:1.0`이 이미 있으면 다시 만들지 않습니다.
 
 vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. 여러 요청을 묶어서
 처리하고 반복되는 지시문의 계산을 재사용하므로 에이전트에 적합합니다.
@@ -49,9 +52,8 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 ├── requirements.txt               # huggingface 이미지의 Python 패키지
 ├── .env.example                   # 환경 변수 예시
 ├── docker/
-│   ├── huggingface/Dockerfile
-│   ├── triton/Dockerfile
-│   └── vllm/                      # Dockerfile, 키 검사와 주소 제한
+│   ├── huggingface/               # Dockerfile, 시작 스크립트
+│   └── vllm/                      # 시작 스크립트, 키 검사와 주소 제한
 ├── docs/migration.md              # 이전 구조에서 옮기는 방법
 ├── workspace/                     # 모델 제작, 실험 (Git 제외)
 ├── deployment/                    # 서빙할 모델
@@ -63,7 +65,7 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 │       └── 1/, 2/                 # 모델 파일 (Git 제외)
 └── cache/                         # 실행 중 생기는 파일 (Git 제외)
     ├── codex/                     # Codex 데이터와 로그인 정보, 삭제 금지
-    ├── claude/                    # Claude Code 로그인과 대화 기록, 삭제 금지
+    ├── claude/                    # Claude Code 프로그램, 로그인, 대화 기록, 삭제 금지
     ├── triton/                    # 지워도 다시 생성
     └── vllm/                      # 지워도 다시 생성
 ```
@@ -78,6 +80,7 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 | `./deployment/llm` | - | - | `/models` (읽기 전용) |
 | `./cache/codex` | `/root/.codex` | - | - |
 | `./cache/claude` | `/root/.claude` | - | - |
+| `./cache/claude/install` | `/root/.local/share/claude` | - | - |
 | `./cache/triton` | - | `/root/.cache` | - |
 | `./cache/vllm` | - | - | `/root/.cache` |
 | `/mnt/datasets` | `/workspace/datasets` | - | - |
@@ -101,10 +104,11 @@ vLLM은 언어모델을 띄워 두고 API로 답하게 하는 서버입니다. �
 
 ```bash
 cp .env.example .env
-docker compose up -d --build
+docker compose up -d
 ```
 
-`huggingface`와 `triton`이 켜집니다. `.env`는 Git에 올라가지 않습니다.
+`huggingface`와 `triton`이 켜집니다. 처음 실행하면 공식 이미지를 받고
+`mf-huggingface:1.0`을 만듭니다. `.env`는 Git에 올라가지 않습니다.
 
 | 변수 | 용도 |
 |---|---|
@@ -172,6 +176,9 @@ hf download google/gemma-4-31B-it-qat-w4a16-ct \
   --local-dir /workspace/deployment/llm/gemma-4-31b/1
 ```
 
+`hf` 명령이 오류를 내는 이전 이미지를 쓰고 있다면 [이전 안내](docs/migration.md)의 5단계처럼
+Python으로 받습니다.
+
 Ollama나 llama.cpp에서 쓰는 GGUF 파일은 이 구성의 vLLM에서 쓸 수 없습니다. 위의
 Gemma 4 31B 4비트 모델은 23GB이고 로그인 없이 받을 수 있습니다.
 
@@ -208,7 +215,7 @@ Hugging Face 캐시의 `snapshots` 폴더에는 실제 파일이 아니라 심�
 `.env`의 `LLM_MODEL`과 `VLLM_API_KEY`를 정한 뒤 실행합니다.
 
 ```bash
-docker compose --profile llm up -d --build vllm
+docker compose --profile llm up -d vllm
 docker compose logs -f vllm
 ```
 
@@ -235,7 +242,8 @@ docker compose --profile llm restart vllm
 570에서 동작을 확인했습니다.
 
 이미지에 든 `torchcodec`은 CUDA 13용이라 그대로 두면 서버가 시작하자마자 꺼집니다.
-그래서 `docker/vllm/Dockerfile`에서 지웁니다. 버전도 이 파일에서 바꿉니다.
+그래서 컨테이너가 시작할 때 `docker/vllm/entrypoint.sh`가 지웁니다. 이미지 버전은
+`docker-compose.yaml`에서 바꿉니다.
 
 ## 다른 기기에서 호출하기
 
@@ -245,7 +253,7 @@ docker compose --profile llm restart vllm
 - **Triton은 기본 상태에서 누가 호출하는지 확인하지 않습니다.** `18000`~`18002`에
   닿는 기기는 모두 쓸 수 있습니다.
 - **vLLM은 API 키를 확인합니다.** vLLM 자체는 일부 주소에서 키를 확인하지 않으므로,
-  이 이미지는 `/v1/`과 `/health` 외의 주소를 막습니다.
+  `docker/vllm/path_guard.py`가 `/v1/`과 `/health` 외의 주소를 막습니다.
 - **모든 포트가 암호화되지 않습니다.** 같은 네트워크에서 키와 이미지를 엿볼
   수 있습니다.
 - **인터넷에서 접속하려면 공유기 포트를 열기 전에** Tailscale 같은 VPN이나 HTTPS와 키
@@ -264,7 +272,8 @@ sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport 18000 \
 
 ## 의존성 변경
 
-`requirements.txt`를 바꾼 뒤 이미지를 다시 빌드합니다. 컨테이너가 새로 만들어지므로
+`requirements.txt`를 바꾼 뒤에만 이미지를 다시 빌드합니다. 새 이미지만큼 디스크를 더
+쓰고, 이름을 잃은 이전 이미지는 `docker image ls --filter dangling=true`로 확인할 수 있습니다. 컨테이너가 새로 만들어지므로
 안에서 직접 설치한 패키지는 사라집니다.
 
 ```bash
@@ -278,5 +287,6 @@ docker compose up -d --build huggingface
 - `ipc: host`는 PyTorch 멀티프로세싱에 유용하지만 컨테이너 격리 수준을 낮춥니다.
 - Codex 실행 파일과 데이터는 `cache/codex`에 있습니다. 빈 폴더로 처음 실행하면
   이미지에 보관된 기본 설치 파일로 초기화합니다.
-- Claude Code는 이미지에 설치되어 있고, 로그인과 대화 기록은 `cache/claude`에 있습니다.
-  컨테이너를 새로 만들어도 `claude --resume`으로 이전 대화를 이어 갈 수 있습니다.
+- Claude Code는 이미지가 아니라 `cache/claude`에 설치됩니다. 로그인과 대화 기록도 여기에
+  있습니다. 설치 파일이 없으면 컨테이너가 시작할 때 내려받고(약 330MB), 그다음부터는 그대로
+  씁니다. 컨테이너를 새로 만들어도 `claude --resume`으로 이전 대화를 이어 갈 수 있습니다.
