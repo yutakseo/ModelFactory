@@ -44,7 +44,7 @@ services:
     build: ./docker/triton
     image: mf-triton-server:1.0
     container_name: triton
-    ipc: host
+    ipc: private
     shm_size: "64gb"
     gpus: all
     ulimits:
