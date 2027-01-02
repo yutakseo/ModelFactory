@@ -16,18 +16,7 @@ services:
     working_dir: /workspace
     init: true
     restart: always
-    entrypoint:
-      - /bin/bash
-      - -lc
-      - |
-        if [[ ! -x /root/.codex/packages/standalone/current/codex ]]; then
-          cp -a /opt/codex-default/. /root/.codex/
-        fi
-        if [[ -x /root/.codex/bin/remote-control-start.sh ]]; then
-          exec /root/.codex/bin/remote-control-start.sh
-        fi
-        echo "Codex remote startup script not found; keeping the container available."
-        exec sleep infinity
+    entrypoint: ["/bin/bash", "-l", "/opt/modelfactory/start.sh"]
     ipc: host
     stdin_open: true
     tty: true
@@ -45,15 +34,14 @@ services:
       - ./deployment:/workspace/deployment
       - ./cache/codex:/root/.codex
       - ./cache/claude:/root/.claude
+      - ./cache/claude/install:/root/.local/share/claude
+      - ./docker/huggingface/start.sh:/opt/modelfactory/start.sh:ro
       - /mnt/datasets:/workspace/datasets
     logging: *logging
     command: ["sleep", "infinity"]
 
   triton:
-    build:
-      context: .
-      dockerfile: docker/triton/Dockerfile
-    image: mf-triton-server:1.0
+    image: nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3
     container_name: triton
     ipc: host
     shm_size: "64gb"
@@ -78,21 +66,22 @@ services:
       - exec tritonserver --model-repository=/models
 
   vllm:
-    build:
-      context: .
-      dockerfile: docker/vllm/Dockerfile
-    image: mf-vllm:1.0
+    image: vllm/vllm-openai:v0.32.0-cu129
     container_name: vllm
     profiles: ["llm"]
+    entrypoint: ["/bin/bash", "/opt/modelfactory/entrypoint.sh"]
     ipc: host
     gpus: all
     environment:
       VLLM_API_KEY: ${VLLM_API_KEY:-}
+      VLLM_NO_USAGE_STATS: "1"
+      PYTHONPATH: /opt/modelfactory
     ports:
       - "18003:8000"
     volumes:
       - ./deployment/llm:/models:ro
       - ./cache/vllm:/root/.cache
+      - ./docker/vllm:/opt/modelfactory:ro
     logging: *logging
     command: ["--config", "/models/${LLM_MODEL:-gemma-4-31b}/config.yaml"]
 

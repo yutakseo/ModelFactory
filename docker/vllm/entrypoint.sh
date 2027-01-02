@@ -6,4 +6,7 @@ if [[ ! "${VLLM_API_KEY:-}" =~ [^[:space:]] ]]; then
   exit 1
 fi
 
+# The bundled torchcodec targets CUDA 13 and crashes the server at startup.
+uv pip uninstall --system torchcodec
+
 exec vllm serve "$@" --middleware path_guard.PathGuard
